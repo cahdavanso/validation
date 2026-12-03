@@ -149,7 +149,7 @@ class UNIFICA_FRONT_FUNC_ESTEIRAS:
             self.andamento_funcao = self.andamento_funcao[~self.andamento_funcao['Descrição PROMOTORA'].str.contains('IV PROMOTORA')]
 
             colunas = ['Proposta', 'Operação', 'CPF/CNPJ', 'MatrÍcula', 'Cliente', 'Quantidade de Parcelas', 'Data Base', 'Valor da Parcela', 'Descrição do Produto',
-                       'Descrição da Atividade', 'Descrição EMPREGADOR']
+                       'Descrição da Atividade', 'Descrição da Tabela','Descrição EMPREGADOR']
 
             # Remover duplicatas
             andamento_funcao = self.andamento_funcao.drop_duplicates(subset=colunas, keep='first')
@@ -246,6 +246,23 @@ class UNIFICA_FRONT_FUNC_ESTEIRAS:
             # 5. Substitui a Esteira atual pelo Novo Status apenas nas linhas filtradas pela máscara
             front.loc[mask_atualizar, 'Esteira'] = novos_status[mask_atualizar]
 
+        if 'Descrição da Tabela' in base_adicional.columns:
+            # 1. Padroniza as chaves de busca para texto puro (evitando divergência entre int/str)
+            chaves_base_tabela = base_adicional['Proposta'].astype(str).str.replace(r'\.0$', '', regex=True).str.strip()
+            chaves_front_tabela = front['Contrato'].astype(str).str.replace(r'\.0$', '', regex=True).str.strip()
+
+            # 2. Cria o "dicionário" de busca vinculando as chaves padronizadas à Descrição da Tabela
+            mapa_tabela = base_adicional.set_index(chaves_base_tabela)['Descrição da Tabela']
+            
+            # 3. Puxa as descrições da tabela da base adicional para os contratos do front (agora ambos são strings)
+            novas_tabelas = chaves_front_tabela.map(mapa_tabela)
+
+            front['Tabela'] = front['Tabela'].fillna('')  # Preenche nulos com string vazia para evitar problemas de comparação
+            mask_tabela_atualizar = novas_tabelas.notna() & front['Tabela'].isna()
+            
+            # 4. Atualiza a coluna 'Tabela' no front apenas onde houver correspondência
+            front.loc[mask_tabela_atualizar, 'Tabela'] = novas_tabelas[mask_tabela_atualizar]
+
         # 2. Remove da base adicional os contratos que já existem no Front
         base_tratada = base_adicional[~base_adicional[coluna_contrato].isin(contrato_front)].copy()
 
@@ -263,58 +280,63 @@ class UNIFICA_FRONT_FUNC_ESTEIRAS:
 
         # 6. Preenche valores genéricos onde ficou nulo
         front_unif['Esteira'] = front_unif['Esteira'].fillna("INTEGRADO")
-        # 1. Preenche os vazios
         front_unif['Orbital'] = front_unif['Orbital'].fillna("")
 
-        # 2. Cria a lista limpando possíveis espaços invisíveis nas pontas
         produtos_orbital = [
             'CARTÃO PLÁSTICO', 'CARTÃO PLÁSTICO - RE', 'CARTAO - SEG PARC', 
             'CARTAO SEGURO - A VISTA', 'CARTÃO MT PL', 'CARTAO DIGITAL'
         ]
 
-        # 3. Faz a marcação garantindo que a coluna de busca está sem espaços extras nas pontas (.str.strip())
         mask_orbital = (front_unif['Tipo Operacao'].str.strip().isin(produtos_orbital)) & (front_unif['Orbital'] == '')
         front_unif.loc[mask_orbital, 'Orbital'] = "SIM"
         front_unif.loc[front_unif['Orbital'] == '', 'Orbital'] = "NAO"
 
-        # Preenche INSPFEM ONDE DEVE
-        front_unif.loc[front_unif['Convenio'].str.contains('INSPFEM'), 'Consignataria'] = 'INSPFEM - CARD' 
+        # Preenche INSPFEM ONDE DEVE (já usando front_unif)
+        if 'Convenio' in front_unif.columns:
+            front_unif.loc[front_unif['Convenio'].str.contains('INSPFEM', na=False), 'Consignataria'] = 'INSPFEM - CARD' 
 
-        map_tabela =  {'CCC': 'CAPITAL CONSIG',
-                       'CCB': 'CLICKBANK',
-                       'CHP': 'HOJE PREVIDÊNCIA PRIVADA',
-                       'CAC': 'BEM CARTÕES',
-                       'ABC CARD': 'ABCCARD CARTOES LTDA'}
+        map_tabela = {
+            'CCC': 'CAPITAL CONSIG',
+            'CCB': 'CLICKBANK',
+            'CHP': 'HOJE PREVIDÊNCIA PRIVADA',
+            'CAC': 'BEM CARTÕES',
+            'ABC CARD': 'ABCCARD CARTOES LTDA'
+        }
 
-        # 2. Cria uma Regex segura com base nas chaves do dicionário
-        # \b garante que busque a palavra inteira (evita casar partes de outras palavras)
-        # sorted() por tamanho decrescente garante que termos compostos (ex: 'ABC CARD') venham antes
         chaves_ordenadas = sorted(map_tabela.keys(), key=len, reverse=True)
-        padrao_regex = r'\b(' + '|'.join(re.escape(k) for k in chaves_ordenadas) + r')\b'
-
-        # 3. Extrai o código encontrado na coluna 'Tabela' (converte para string e busca em maiúsculas para garantir match)
-        codigo_encontrado = (
-            front['Tabela']
-            .astype(str)
-            .str.extract(f'({padrao_regex})', flags=re.IGNORECASE, expand=False)[0]
-            .str.upper()
+        
+        # Regex que aceita início/fim da linha, espaços, traços E sublinhados (_) como fronteira,
+        # mas bloqueia letras ou números colados:
+        padrao_regex = (
+            r'(?:^|(?<=[^a-zA-Z0-9]))(' 
+            + '|'.join(re.escape(k) for k in chaves_ordenadas) 
+            + r')(?=$|[^a-zA-Z0-9])'
         )
 
-        # 4. Traduz os códigos extraídos usando o dicionário map_tabela
-        consignataria_mapeada = codigo_encontrado.map(map_tabela)
+        if 'Consignataria' not in front_unif.columns:
+            front_unif['Consignataria'] = pd.NA
 
-        # 5. Preenche APENAS as células que estão vazias (ou nulas) na coluna 'Consignataria'
-        # Garantimos que strings vazias '' ou espaços em branco ' ' sejam tratados como nulos
-        front['Consignataria'] = front['Consignataria'].replace(r'^\s*$', pd.NA, regex=True)
+        if 'Tabela' in front_unif.columns:
+            # Extrai direto como Series (apenas 1 grupo de captura e sem precisar do [0])
+            codigo_encontrado = (
+                front_unif['Tabela']
+                .astype(str)
+                .str.extract(padrao_regex, flags=re.IGNORECASE, expand=False)
+                .str.upper()
+            )
 
-        front['Consignataria'] = front['Consignataria'].fillna(consignataria_mapeada)        
+            consignataria_mapeada = codigo_encontrado.map(map_tabela)
 
+            # Limpa vazios/espaços para NaN real e preenche com o mapeamento
+            front_unif['Consignataria'] = front_unif['Consignataria'].replace(r'^\s*$', pd.NA, regex=True)
+            front_unif['Consignataria'] = front_unif['Consignataria'].fillna(consignataria_mapeada)       
 
         front_unif['Status'] = front_unif['Status'].fillna("INTEGRADO")
         front_unif['Acao Judicial'] = front_unif['Acao Judicial'].fillna("NAO")
         front_unif['Obito'] = front_unif['Obito'].fillna("NAO")
 
         print('front unif finalzin:\n', front_unif.tail())
+        print('front unif finalzin Consignataria:\n', front_unif[['Consignataria', 'Tabela']].tail())
 
         return front_unif
     
@@ -547,7 +569,7 @@ class TRATA_CONTRATOS:
 
         # --- A CORREÇÃO ENTRA AQUI ---
         # Garante que a Prestação do Front seja float64 para o merge não quebrar
-        front_semi_base['Prestacao_front'] = front_semi_base['Prestacao_front'].apply(self.limpar_moeda_universal)
+        front_semi_base['Prestacao_front'] = front_semi_base['Prestacao_front'].apply(limpar_moeda_universal)
         front_semi_base['Prestacao_front'] = pd.to_numeric(front_semi_base['Prestacao_front'], errors='coerce').fillna(0)
         # -----------------------------
         
@@ -557,7 +579,7 @@ class TRATA_CONTRATOS:
         # =====================================================================
         # 2. Prepara os dados de entrada
         # =====================================================================
-        averbado_contratos_faltantes[self.nome_coluna_parcela] = averbado_contratos_faltantes[self.nome_coluna_parcela].apply(self.limpar_moeda_universal)
+        averbado_contratos_faltantes[self.nome_coluna_parcela] = averbado_contratos_faltantes[self.nome_coluna_parcela].apply(limpar_moeda_universal)
         # averbado_contratos_faltantes[self.nome_coluna_parcela] = pd.to_numeric(averbado_contratos_faltantes[self.nome_coluna_parcela], errors='coerce')
 
         # =====================================================================

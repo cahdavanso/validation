@@ -358,7 +358,7 @@ class TratadorCodata(TratadorFrontBase):
 
 class TratadorZetra(TratadorFrontBase):
     def aplicar_regras_especificas(self, df):
-        convenios_bh = ['PREF. BELO HORIZONTE', 'PREF. CAMPINAS', 'GOV. PARANÁ', 'PREF. SOBRAL', 'PREF. SERRA']
+        convenios_bh = ['PREF. BELO HORIZONTE', 'PREF. CAMPINAS', 'GOV. PARANÁ', 'PREF. SOBRAL', 'PREF. SERRA', 'GOV. ESPÍRITO SANTO']
         
         # CORREÇÃO: Aspas consertadas no print
         print(f"Convenio é {self.convenio}")

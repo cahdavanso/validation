@@ -1197,7 +1197,8 @@ class ZETRA:
 
 
         try:
-            codigo_de_desconto = codigo_desconto_dict[convenio]
+            if self.convenio != "PREF. SERRA":
+                codigo_de_desconto = codigo_desconto_dict[self.convenio]
         except KeyError:
             print(f'\nConvênio {convenio} não consta no dicionário de "Códigos de Desconto!"')
             return
@@ -1206,6 +1207,10 @@ class ZETRA:
 
         # Cria o novo DataFrame
         data_averbados['Matrícula'] = data_averbados['Matrícula'].astype(int)
+
+        # Adicionar coluna Código de Desconto, onde vai receber 847 se na linha da coluna SERVIÇO for CARTÃO BENEFÍCIO RESERVA ou 846 se na linha da coluna SERVIÇO for RESERVA CARTÃO
+        data_averbados.loc[data_averbados['SERVIÇO'] == 'CARTÃO BENEFÍCIO RESERVA', 'CÓDIGO DE DESCONTO'] = 847
+        data_averbados.loc[data_averbados['SERVIÇO'] == 'RESERVA CARTÃO', 'CÓDIGO DE DESCONTO'] = 846
         # print(f'\ndata_averbados - matricula\n{data_averbados['Matrícula']}')
         front_trabalhado = self.tratamento_front(data_averbados)
         
@@ -1217,6 +1222,8 @@ class ZETRA:
             colunas_alancar = ['AGÊNCIA', 'Matrícula', 'Servidor', 'CPF', 'SITUAÇÃO', 'CATEGORIA', 'ÓRGÃO', 'PRODUTO', 'DATA', 'Vlr novo', 'Lançar']
         elif self.convenio in ['PREF. BARBACENA']:
             colunas_alancar = ['CORRESPONDENTE', 'Matrícula', 'Servidor', 'CPF', 'SITUAÇÃO', 'CATEGORIA', 'ÓRGÃO', 'SERVIÇO', 'DATA', 'Vlr novo', 'Lançar']
+        elif self.convenio in ['PREF. SERRA']:
+            colunas_alancar = ['CORRESPONDENTE', 'Matrícula', 'Servidor', 'CPF', 'SITUAÇÃO', 'CATEGORIA', 'SERVIÇO', 'CÓDIGO DE DESCONTO', 'DATA', 'Vlr novo', 'Lançar']
         else:
             colunas_alancar = ['CORRESPONDENTE', 'Matrícula', 'Servidor', 'CPF', 'SITUAÇÃO', 'CATEGORIA', 'SERVIÇO', 'DATA', 'Vlr novo', 'Lançar']
         a_lancar = pd.DataFrame(temp[colunas_alancar])
@@ -1256,7 +1263,8 @@ class ZETRA:
 
         # Adiciona algumas colunas
         a_lancar.insert(3, "ESTABELECIMENTO", "", True)
-        a_lancar.insert(5, "CÓDIGO DE DESCONTO", "", True)
+        if self.convenio not in ['PREF. SERRA']:
+            a_lancar.insert(5, "CÓDIGO DE DESCONTO", "", True)
         a_lancar.insert(7, "PRAZO TOTAL", "", True)
         a_lancar.insert(8, "COMPETÊNCIA", "", True)
         a_lancar.insert(9, "CÓDIGO DA OPERAÇÃO", "", True)
@@ -1280,7 +1288,8 @@ class ZETRA:
         '''else:
             a_lancar['ÓRGÃO'] = a_lancar['Id. órgão'] if self.convenio != 'GOV. RIO DE JANEIRO' else a_lancar['Órgão.1']'''
 
-        a_lancar['CÓDIGO DE DESCONTO'] = codigo_de_desconto
+        if self.convenio not in ['PREF. SERRA']:
+            a_lancar['CÓDIGO DE DESCONTO'] = codigo_de_desconto
 
         if self.convenio in ['PREF. BARBACENA']:
             a_lancar.loc[a_lancar['ÓRGÃO'] == '003', 'CÓDIGO DE DESCONTO'] = '0369'
